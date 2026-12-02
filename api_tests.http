@@ -1,0 +1,165 @@
+### ============================================================================
+### PENGUJIAN REST API - SUARASPI (RT 14 RW 13, Kelurahan Sidotopo Wetan, Surabaya)
+### Gunakan VS Code extension "REST Client" atau salin ke Postman
+### Base URL: http://localhost:5000
+### ============================================================================
+
+@baseUrl = http://localhost:5000
+
+### 1. Info & Health Check
+GET {{baseUrl}}/api/health
+Accept: application/json
+
+### 2. Test Koneksi PostgreSQL
+GET {{baseUrl}}/api/db-test
+Accept: application/json
+
+### 3. Ambil Profil Wilayah RT Dinamis (rt_profile)
+GET {{baseUrl}}/api/settings/profile
+Accept: application/json
+
+### ============================================================================
+### AUTHENTICATION & AUTHORIZATION
+### - Warga: Nomor WhatsApp + Password
+### - Pengurus RT: Email + Password -> PIN Keamanan 6 Digit
+### ============================================================================
+
+### 4. Register Akun Warga Baru (Nama Lengkap + Nomor WA + Password)
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "name": "Ahmad Fauzi",
+  "phone": "081234500999",
+  "password": "password123"
+}
+
+### 5. Login Warga (Nomor WA + Password)
+# @name loginWarga
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "phone": "081234567890",
+  "password": "warga123"
+}
+
+@wargaToken = {{loginWarga.response.body.data.token}}
+
+### 6. Login Pengurus RT Tahap 1 (Email + Password -> pinToken)
+# @name loginAdminStep1
+POST {{baseUrl}}/api/auth/admin/login
+Content-Type: application/json
+
+{
+  "email": "admin@rt14.sidotopowetan.id",
+  "password": "admin123"
+}
+
+@pinToken = {{loginAdminStep1.response.body.data.pinToken}}
+
+### 7. Login Pengurus RT Tahap 2 (Verifikasi PIN 6 Digit -> JWT Token)
+# @name loginAdminStep2
+POST {{baseUrl}}/api/auth/admin/verify-pin
+Content-Type: application/json
+
+{
+  "pin_token": "{{pinToken}}",
+  "pin": "141300"
+}
+
+@adminToken = {{loginAdminStep2.response.body.data.token}}
+
+### 8. Cek Profil User yang Login
+GET {{baseUrl}}/api/auth/me
+Authorization: Bearer {{adminToken}}
+
+### ============================================================================
+### REPORTS (LAPORAN LINGKUNGAN PUBLIK & SURAT ADMINISTRASI PRIVAT)
+### ============================================================================
+
+### 9. GET Daftar Laporan Publik (filter, search, sort, pagination)
+GET {{baseUrl}}/api/reports?page=1&limit=10&sort=newest
+Accept: application/json
+
+### 10. GET Daftar Laporan Perlu Tindakan (Dashboard Pengurus RT)
+GET {{baseUrl}}/api/reports?scope=all&status=Perlu%20Tindakan&page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### 11. GET Statistik Laporan
+GET {{baseUrl}}/api/reports/stats?scope=all
+Authorization: Bearer {{adminToken}}
+
+### 12. GET Lacak Laporan via Kode Tiket
+GET {{baseUrl}}/api/reports/track/ASP-2026-0001
+Accept: application/json
+
+### 13. POST Kirim Aspirasi / Laporan Lingkungan (Warga Login)
+POST {{baseUrl}}/api/reports
+Authorization: Bearer {{wargaToken}}
+Content-Type: application/json
+
+{
+  "report_type": "lingkungan",
+  "is_anonymous": false,
+  "reporter_name": "Budi Santoso",
+  "reporter_contact": "081234567890",
+  "category_id": 1,
+  "urgency": "Tinggi",
+  "title": "Saluran Drainase Tersumbat di Gang II",
+  "description": "Air meluap ke jalan setiap hujan deras karena selokan tertutup lumpur dan sampah.",
+  "proposed_solution": "Mohon dijadwalkan kerja bakti warga akhir pekan ini.",
+  "location": "Gang II RT 14 RW 13, Kel. Sidotopo Wetan"
+}
+
+### 14. POST Ajukan Surat Pengantar Pribadi (Privat, 8 Jenis Keperluan Surat)
+POST {{baseUrl}}/api/reports
+Authorization: Bearer {{wargaToken}}
+Content-Type: application/json
+
+{
+  "report_type": "administrasi",
+  "letter_type": "Surat Pengantar SKCK",
+  "reporter_name": "Budi Santoso",
+  "reporter_contact": "081234567890",
+  "category_id": 4,
+  "urgency": "Sedang",
+  "title": "Permohonan Surat Pengantar SKCK",
+  "description": "Mohon surat pengantar RT untuk pengurusan SKCK keperluan melamar pekerjaan.",
+  "location": "Jl. Sidotopo Wetan Indah Gang II No. 14"
+}
+
+### 15. PATCH Dukung / Upvote Aspirasi Publik
+PATCH {{baseUrl}}/api/reports/1/upvote
+Accept: application/json
+
+### 16. POST Kirim Tanggapan Resmi Pengurus RT + Update Status
+POST {{baseUrl}}/api/reports/1/responses
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "response": "Pengurus RT 14 sedang berkoordinasi dengan Kelurahan Sidotopo Wetan dan petugas terkait untuk tindak lanjut.",
+  "status": "Diproses",
+  "assigned_party": "Kelurahan Sidotopo Wetan"
+}
+
+### ============================================================================
+### FAMILIES (DATA KK, MASKING, ON-DEMAND REVEAL, IMPOR & AUDIT LOG)
+### ============================================================================
+
+### 17. GET Daftar KK (Masked by Default, tercatat di Audit Log)
+GET {{baseUrl}}/api/families
+Authorization: Bearer {{adminToken}}
+
+### 18. POST Intip No. KK & NIK Asli (On-Demand Reveal 60 Detik, tercatat di Audit Log)
+POST {{baseUrl}}/api/families/1/reveal
+Authorization: Bearer {{adminToken}}
+
+### 19. GET Log Aktivitas Akses & Perubahan Data KK
+GET {{baseUrl}}/api/families/audit-logs?page=1&limit=20
+Authorization: Bearer {{adminToken}}
+
+### 20. GET Semua Kategori
+GET {{baseUrl}}/api/categories
+Accept: application/json
