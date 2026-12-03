@@ -6,6 +6,7 @@ require("dotenv").config();
 const pool = require("./config/database");
 const cache = require("./utils/cache");
 const requestLogger = require("./middlewares/requestLogger");
+const { authenticate, authorizeRoles, MANAGER_ROLES } = require("./middlewares/authMiddleware");
 const { notFoundHandler, globalErrorHandler } = require("./middlewares/errorMiddleware");
 
 const authRoute = require("./routes/auth");
@@ -17,19 +18,25 @@ const familiesRoute = require("./routes/families");
 const notificationsRoute = require("./routes/notifications");
 
 const app = express();
+app.set("trust proxy", 1);
 
 // Security & Core Middlewares
 app.use(helmet());
 const allowedOrigins = process.env.CORS_ORIGIN
     ? process.env.CORS_ORIGIN.split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
     : null;
+const hasAllowedOrigins = Boolean(allowedOrigins && allowedOrigins.length > 0);
 
 app.use(cors({
-    origin: allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : "*",
-    credentials: true
+    origin: hasAllowedOrigins ? allowedOrigins : "*",
+    credentials: hasAllowedOrigins
 }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use((req, res, next) => {
+    if (req.body === undefined) req.body = {};
+    next();
+});
 app.use(requestLogger);
 
 // Health & Root Info Endpoint
@@ -103,7 +110,7 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-app.get("/api/db-test", async (req, res, next) => {
+app.get("/api/db-test", authenticate, authorizeRoles(...MANAGER_ROLES), async (req, res, next) => {
     try {
         const result = await pool.query("SELECT current_database() AS database, now() AS server_time");
         res.json({

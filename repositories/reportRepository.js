@@ -146,7 +146,7 @@ const findAll = async ({
     }
 
     const whereClause = conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
-    const orderClause = SORT_MAP[sort] || SORT_MAP.newest;
+    const orderClause = Object.hasOwn(SORT_MAP, sort) ? SORT_MAP[sort] : SORT_MAP.newest;
 
     const countQuery = `
         SELECT COUNT(*)::int AS total
@@ -419,15 +419,83 @@ const update = async (id, fields) => {
     return findById(id);
 };
 
-const incrementUpvotes = async (id) => {
-    const result = await pool.query(
-        `UPDATE reports
-         SET upvotes = upvotes + 1
-         WHERE id = $1
-         RETURNING id, upvotes`,
-        [id]
+const toggleUpvote = async (reportId, userId) => {
+    const client = await pool.connect();
+    try {
+        await client.query("BEGIN");
+
+        const deleted = await client.query(
+            `DELETE FROM report_upvotes
+             WHERE report_id = $1 AND user_id = $2
+             RETURNING report_id`,
+            [reportId, userId]
+        );
+
+        let updated;
+        let upvoted;
+
+        if (deleted.rowCount > 0) {
+            const res = await client.query(
+                `UPDATE reports
+                 SET upvotes = GREATEST(upvotes - 1, 0)
+                 WHERE id = $1
+                 RETURNING id, upvotes`,
+                [reportId]
+            );
+            updated = res.rows[0] || null;
+            upvoted = false;
+        } else {
+            const inserted = await client.query(
+                `INSERT INTO report_upvotes (report_id, user_id)
+                 VALUES ($1, $2)
+                 ON CONFLICT (report_id, user_id) DO NOTHING
+                 RETURNING report_id`,
+                [reportId, userId]
+            );
+
+            if (inserted.rowCount > 0) {
+                const res = await client.query(
+                    `UPDATE reports
+                     SET upvotes = upvotes + 1
+                     WHERE id = $1
+                     RETURNING id, upvotes`,
+                    [reportId]
+                );
+                updated = res.rows[0] || null;
+            } else {
+                const res = await client.query(
+                    `SELECT id, upvotes FROM reports WHERE id = $1`,
+                    [reportId]
+                );
+                updated = res.rows[0] || null;
+            }
+            upvoted = true;
+        }
+
+        await client.query("COMMIT");
+        return updated ? { ...updated, upvoted } : null;
+    } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+    } finally {
+        client.release();
+    }
+};
+
+const findUpvotedReportIds = async (userId, reportIds = []) => {
+    if (!userId || !Array.isArray(reportIds) || reportIds.length === 0) {
+        return new Set();
+    }
+    const cleanIds = reportIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (cleanIds.length === 0) return new Set();
+
+    const res = await pool.query(
+        `SELECT report_id
+         FROM report_upvotes
+         WHERE user_id = $1 AND report_id = ANY($2::int[])`,
+        [Number(userId), cleanIds]
     );
-    return result.rows[0] || null;
+    return new Set(res.rows.map((r) => Number(r.report_id)));
 };
 
 const remove = async (id) => {
@@ -570,7 +638,8 @@ module.exports = {
     addPhotos,
     create,
     update,
-    incrementUpvotes,
+    toggleUpvote,
+    findUpvotedReportIds,
     remove,
     addResponse,
     getStats

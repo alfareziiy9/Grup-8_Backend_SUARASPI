@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const reportController = require("../controllers/reportController");
 const { authenticate, optionalAuth, authorizeRoles, MANAGER_ROLES } = require("../middlewares/authMiddleware");
+const { trackRateLimiter, upvoteRateLimiter } = require("../middlewares/rateLimiter");
 const {
     uploadOptionalReportPhotos,
     uploadOptionalResponseFiles
@@ -9,14 +10,16 @@ const {
 
 // Statistik & Tracking (ditempatkan sebelum /:id agar tidak tertangkap sebagai :id)
 router.get("/stats", optionalAuth, reportController.getStats);
-router.get("/track/:code", optionalAuth, reportController.trackReport);
+router.get("/track/:code", trackRateLimiter, optionalAuth, reportController.trackReport);
 router.get(
     "/track/:code/responses/:responseId/attachment-url",
+    trackRateLimiter,
     optionalAuth,
     reportController.getAttachmentSignedUrlByCode
 );
 router.get(
     "/track/:code/photos/:photoId/url",
+    trackRateLimiter,
     optionalAuth,
     reportController.getPhotoSignedUrlByCode
 );
@@ -35,7 +38,7 @@ router.get(
     reportController.getPhotoSignedUrlById
 );
 router.post("/", authenticate, uploadOptionalReportPhotos, reportController.createReport);
-router.patch("/:id/upvote", reportController.upvoteReport);
+router.patch("/:id/upvote", authenticate, upvoteRateLimiter, reportController.upvoteReport);
 router.put("/:id", authenticate, reportController.updateReport);
 router.delete("/:id", authenticate, authorizeRoles(...MANAGER_ROLES), reportController.deleteReport);
 router.post(

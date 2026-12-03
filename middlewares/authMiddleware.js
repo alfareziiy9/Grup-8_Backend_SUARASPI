@@ -1,7 +1,15 @@
 const jwt = require("jsonwebtoken");
 const { createAppError } = require("../utils/sanitize");
 
-const JWT_SECRET = process.env.JWT_SECRET || "portal_aspirasi_desa_capstone_secret_2026";
+const rawJwtSecret = typeof process.env.JWT_SECRET === "string" ? process.env.JWT_SECRET.trim() : "";
+if (process.env.NODE_ENV === "production" && rawJwtSecret.length < 32) {
+    throw new Error("JWT_SECRET wajib disetel (minimal 32 karakter) di environment production.");
+}
+if (!rawJwtSecret && process.env.NODE_ENV !== "test") {
+    console.warn("[Auth] JWT_SECRET tidak disetel; memakai secret lokal khusus development.");
+}
+
+const JWT_SECRET = rawJwtSecret || "dev_only_local_jwt_secret_change_in_production";
 const MANAGER_ROLES = ["admin", "ketua_rt", "sekretaris_rt", "kepala_desa"];
 
 const isManagerRole = (role) => MANAGER_ROLES.includes(role);

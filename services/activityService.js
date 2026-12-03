@@ -7,8 +7,8 @@ const ALLOWED_TYPES = ["rapat_rutin", "rapat_darurat", "kegiatan", "pengumuman"]
 const ALLOWED_STATUSES = ["Terjadwal", "Berlangsung", "Selesai", "Dibatalkan"];
 
 const getAllActivities = async (queryParams = {}) => {
-    const limit = Math.min(50, Math.max(1, Number(queryParams.limit) || 20));
-    const page = Math.max(1, Number(queryParams.page) || 1);
+    const limit = Math.min(50, Math.max(1, Math.trunc(Number(queryParams.limit)) || 20));
+    const page = Math.max(1, Math.trunc(Number(queryParams.page)) || 1);
     const offset = (page - 1) * limit;
 
     const filters = {

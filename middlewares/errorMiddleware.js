@@ -7,8 +7,18 @@ const notFoundHandler = (req, res) => {
     });
 };
 
+const PG_ERROR_MAP = {
+    "23505": { statusCode: 409, message: "Data sudah terdaftar atau duplikat." },
+    "23503": { statusCode: 400, message: "Referensi data terkait tidak ditemukan." },
+    "22P02": { statusCode: 400, message: "Format atau panjang data input tidak valid." },
+    "22001": { statusCode: 400, message: "Format atau panjang data input tidak valid." },
+    "22008": { statusCode: 400, message: "Format atau panjang data input tidak valid." }
+};
+
 const globalErrorHandler = (err, req, res, next) => {
-    const statusCode = err.statusCode || 500;
+    const mappedPg = !err.statusCode && err.code ? PG_ERROR_MAP[err.code] : null;
+    const statusCode = err.statusCode || mappedPg?.statusCode || 500;
+    const message = mappedPg ? mappedPg.message : err.message;
     const isServerError = statusCode >= 500;
 
     if (isServerError) {
@@ -24,7 +34,7 @@ const globalErrorHandler = (err, req, res, next) => {
         success: false,
         message: isServerError && process.env.NODE_ENV === "production"
             ? "Terjadi kesalahan internal pada server."
-            : err.message
+            : message
     });
 };
 

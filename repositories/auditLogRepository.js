@@ -62,8 +62,8 @@ const findAll = async ({ action, entityType, search, page = 1, limit = 30 } = {}
     );
     const total = countResult.rows[0]?.total || 0;
 
-    const safeLimit = Math.min(Math.max(Number(limit) || 30, 1), 100);
-    const safePage = Math.max(Number(page) || 1, 1);
+    const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 30, 1), 100);
+    const safePage = Math.max(Math.trunc(Number(page)) || 1, 1);
     const offset = (safePage - 1) * safeLimit;
 
     const dataResult = await pool.query(

@@ -2,8 +2,10 @@ const logger = require("../utils/logger");
 
 /**
  * In-memory Sliding Window Rate Limiter per akun (fallback IP)
- * Digunakan untuk mencegah brute-force pencocokan kombinasi No. KK & NIK
+ * shortcut: in-memory rate limit resets on serverless cold start; upgrade to Redis or Postgres if horizontal scaling requires shared counters.
  */
+const MAX_STORE_ENTRIES = 5000;
+
 const createRateLimiter = ({
     maxAttempts = 5,
     windowMs = 60 * 60 * 1000,
@@ -23,6 +25,17 @@ const createRateLimiter = ({
         const key = `${keyPrefix}:${identity}`;
         const now = Date.now();
         const cutoff = now - windowMs;
+
+        if (!store.has(key) && store.size >= MAX_STORE_ENTRIES) {
+            for (const [k, timestamps] of store.entries()) {
+                const active = timestamps.filter((ts) => ts > cutoff);
+                if (active.length === 0) store.delete(k);
+            }
+            if (store.size >= MAX_STORE_ENTRIES) {
+                const oldestKey = store.keys().next().value;
+                if (oldestKey !== undefined) store.delete(oldestKey);
+            }
+        }
 
         const history = (store.get(key) || []).filter((ts) => ts > cutoff);
 
@@ -66,7 +79,43 @@ const familyLinkRateLimiter = createRateLimiter({
     shouldCount: (req) => req.body?.request_type === "link_family"
 });
 
+const authRateLimiter = createRateLimiter({
+    maxAttempts: 15,
+    windowMs: 15 * 60 * 1000,
+    keyPrefix: "auth",
+    buildMessage: (remainingMin) =>
+        `Terlalu banyak percobaan autentikasi. Silakan coba lagi dalam ${remainingMin} menit.`
+});
+
+const pinVerifyRateLimiter = createRateLimiter({
+    maxAttempts: 5,
+    windowMs: 15 * 60 * 1000,
+    keyPrefix: "admin_pin",
+    buildMessage: (remainingMin) =>
+        `Terlalu banyak percobaan verifikasi PIN. Silakan coba lagi dalam ${remainingMin} menit.`
+});
+
+const trackRateLimiter = createRateLimiter({
+    maxAttempts: 30,
+    windowMs: 15 * 60 * 1000,
+    keyPrefix: "report_track",
+    buildMessage: (remainingMin) =>
+        `Terlalu banyak permintaan pelacakan tiket. Silakan coba lagi dalam ${remainingMin} menit.`
+});
+
+const upvoteRateLimiter = createRateLimiter({
+    maxAttempts: 20,
+    windowMs: 15 * 60 * 1000,
+    keyPrefix: "report_upvote",
+    buildMessage: (remainingMin) =>
+        `Terlalu banyak permintaan dukungan dalam waktu singkat. Coba lagi dalam ${remainingMin} menit.`
+});
+
 module.exports = {
     createRateLimiter,
-    familyLinkRateLimiter
+    familyLinkRateLimiter,
+    authRateLimiter,
+    pinVerifyRateLimiter,
+    trackRateLimiter,
+    upvoteRateLimiter
 };
