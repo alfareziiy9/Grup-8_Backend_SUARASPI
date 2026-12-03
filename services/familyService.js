@@ -9,6 +9,8 @@ const {
     isValid16DigitId,
     maskSensitiveId,
     isPositiveInt,
+    isValidCalendarDate,
+    parseBool,
     createAppError
 } = require("../utils/sanitize");
 
@@ -20,8 +22,8 @@ const normalizeDate = (val) => {
     if (!val) return null;
     const str = String(val).trim();
     if (!str) return null;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-        throw createAppError("Format tanggal lahir harus YYYY-MM-DD.", 400);
+    if (!isValidCalendarDate(str)) {
+        throw createAppError("Tanggal lahir tidak valid (gunakan tanggal kalender YYYY-MM-DD).", 400);
     }
     return str;
 };
@@ -87,6 +89,7 @@ const sanitizeRequestForAdmin = (reqRow) => {
         kk_number: reqRow.kk_number ? maskSensitiveId(reqRow.kk_number) : null,
         kk_number_input: reqRow.kk_number_input ? maskSensitiveId(reqRow.kk_number_input) : null,
         nik_input: reqRow.nik_input ? maskSensitiveId(reqRow.nik_input) : null,
+        matched_member_nik: reqRow.matched_member_nik ? maskSensitiveId(reqRow.matched_member_nik) : null,
         payload: safePayload
     };
 };
@@ -376,7 +379,12 @@ const deleteFamily = async (id, actor = null, reqMeta = {}) => {
         });
     }
 
-    return removed;
+    return removed
+        ? {
+              ...removed,
+              kk_number: removed.kk_number ? maskSensitiveId(removed.kk_number) : null
+          }
+        : removed;
 };
 
 const addMember = async (familyId, payload, actor = null, reqMeta = {}) => {
@@ -400,7 +408,7 @@ const addMember = async (familyId, payload, actor = null, reqMeta = {}) => {
             birth_date: normalizeDate(payload.birth_date),
             occupation: sanitizeText(payload.occupation || ""),
             phone: sanitizeText(payload.phone || ""),
-            can_manage_family: Boolean(payload.can_manage_family)
+            can_manage_family: parseBool(payload.can_manage_family)
         }),
         { label: "families.addMember" }
     );
@@ -464,7 +472,7 @@ const updateMember = async (familyId, memberId, payload, actor = null, reqMeta =
             occupation: payload.occupation !== undefined ? sanitizeText(payload.occupation) : existing.occupation,
             phone: payload.phone !== undefined ? sanitizeText(payload.phone) : existing.phone,
             can_manage_family: payload.can_manage_family !== undefined
-                ? Boolean(payload.can_manage_family)
+                ? parseBool(payload.can_manage_family)
                 : existing.can_manage_family
         }),
         { label: "families.updateMember" }
@@ -486,6 +494,9 @@ const updateMember = async (familyId, memberId, payload, actor = null, reqMeta =
 };
 
 const updateMemberPermission = async (familyId, memberId, canManageFamily, actor = null, reqMeta = {}) => {
+    if (!isPositiveInt(memberId)) {
+        throw createAppError("ID anggota keluarga tidak valid.", 400);
+    }
     const family = await getFamilyByIdRaw(familyId);
     const updated = await withRetry(
         () => familyRepository.updateMemberPermission(Number(familyId), Number(memberId), canManageFamily),
@@ -511,6 +522,9 @@ const updateMemberPermission = async (familyId, memberId, canManageFamily, actor
 };
 
 const deleteMember = async (familyId, memberId, actor = null, reqMeta = {}) => {
+    if (!isPositiveInt(memberId)) {
+        throw createAppError("ID anggota keluarga tidak valid.", 400);
+    }
     const family = await getFamilyByIdRaw(familyId);
     const removed = await withRetry(() => familyRepository.removeMember(Number(familyId), Number(memberId)), {
         label: "families.removeMember"
@@ -531,7 +545,12 @@ const deleteMember = async (familyId, memberId, actor = null, reqMeta = {}) => {
         });
     }
 
-    return removed;
+    return removed
+        ? {
+              ...removed,
+              kk_number: removed.kk_number ? maskSensitiveId(removed.kk_number) : null
+          }
+        : removed;
 };
 
 const linkUserToFamily = async (familyId, identifier, memberId = null, actor = null, reqMeta = {}) => {

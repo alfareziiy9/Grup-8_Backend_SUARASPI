@@ -67,7 +67,7 @@ const register = async ({ name, phone, password, dusun }) => {
         throw createAppError("Nomor WhatsApp tidak valid. Gunakan format 08xxxxxxxxxx (10-15 digit).", 400);
     }
 
-    if (!password || password.length < 6) {
+    if (typeof password !== "string" || password.length < 6) {
         throw createAppError("Password minimal 6 karakter.", 400);
     }
 
@@ -101,7 +101,7 @@ const register = async ({ name, phone, password, dusun }) => {
 const loginWarga = async ({ phone, identifier, password }) => {
     const cleanPhone = normalizePhone(phone || identifier || "");
 
-    if (!cleanPhone || !password) {
+    if (!cleanPhone || typeof password !== "string" || !password) {
         throw createAppError("Nomor WhatsApp dan password wajib diisi.", 400);
     }
 
@@ -135,7 +135,7 @@ const loginWarga = async ({ phone, identifier, password }) => {
 const loginAdminStep1 = async ({ email, identifier, password }) => {
     const cleanEmail = sanitizeText(email || identifier || "").toLowerCase();
 
-    if (!cleanEmail || !password) {
+    if (!cleanEmail || typeof password !== "string" || !password) {
         throw createAppError("Email pengurus RT dan password wajib diisi.", 400);
     }
 
@@ -151,16 +151,16 @@ const loginAdminStep1 = async ({ email, identifier, password }) => {
         throw createAppError("Email atau password pengurus RT salah.", 401);
     }
 
+    const isPasswordValid = await bcrypt.compare(password, userRecord.password_hash);
+    if (!isPasswordValid) {
+        throw createAppError("Email atau password pengurus RT salah.", 401);
+    }
+
     if (!isManagerRole(userRecord.role)) {
         throw createAppError(
             "Akun ini bukan akun Pengurus RT. Warga silakan masuk menggunakan Nomor WhatsApp.",
             403
         );
-    }
-
-    const isPasswordValid = await bcrypt.compare(password, userRecord.password_hash);
-    if (!isPasswordValid) {
-        throw createAppError("Email atau password pengurus RT salah.", 401);
     }
 
     if (!userRecord.pin_hash) {
@@ -230,7 +230,7 @@ const verifyAdminPin = async ({ pin_token, pin }) => {
  * Ubah PIN Keamanan 6 Digit oleh Pengurus RT yang sedang login
  */
 const changeAdminPin = async (userId, { current_password, new_pin }) => {
-    if (!current_password) {
+    if (typeof current_password !== "string" || !current_password) {
         throw createAppError("Password akun saat ini wajib diisi untuk mengubah PIN.", 400);
     }
     const cleanNewPin = String(new_pin || "").trim();
@@ -247,7 +247,7 @@ const changeAdminPin = async (userId, { current_password, new_pin }) => {
 
     const isPassValid = await bcrypt.compare(current_password, userRecord.password_hash);
     if (!isPassValid) {
-        throw createAppError("Password akun saat ini tidak sesuai.", 401);
+        throw createAppError("Password akun saat ini tidak sesuai.", 400);
     }
 
     const newPinHash = await bcrypt.hash(cleanNewPin, 10);

@@ -629,10 +629,15 @@ const reviewChangeRequest = async (requestId, { decision, review_note, reviewerI
                         if (nikInput) {
                             const mCheck = await client.query(
                                 `SELECT id, user_id FROM family_members
-                                 WHERE family_id = $1 AND nik = $2 LIMIT 1`,
+                                 WHERE family_id = $1 AND nik = $2 LIMIT 1
+                                 FOR UPDATE`,
                                 [resolvedFamilyId, nikInput]
                             );
-                            if (mCheck.rows[0] && !mCheck.rows[0].user_id) {
+                            if (mCheck.rows[0]) {
+                                if (mCheck.rows[0].user_id && Number(mCheck.rows[0].user_id) !== Number(reqRow.user_id)) {
+                                    await client.query("ROLLBACK");
+                                    return { error: "member_already_claimed" };
+                                }
                                 existingMem = mCheck.rows[0];
                             }
                         }

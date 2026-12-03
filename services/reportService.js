@@ -8,7 +8,7 @@ const storageService = require("./storageService");
 const { isManagerRole } = require("../middlewares/authMiddleware");
 const cache = require("../utils/cache");
 const { withRetry } = require("../utils/retry");
-const { sanitizeText, isPositiveInt, createAppError } = require("../utils/sanitize");
+const { sanitizeText, isPositiveInt, parseBool, createAppError } = require("../utils/sanitize");
 
 const ALLOWED_STATUSES = ["Menunggu", "Diverifikasi", "Diteruskan", "Diproses", "Selesai", "Ditolak"];
 const FINAL_STATUSES = ["Selesai", "Ditolak"];
@@ -28,9 +28,8 @@ const ALLOWED_LETTER_TYPES = [
 
 const generateTrackingCode = () => {
     const year = new Date().getFullYear();
-    const randomPart = crypto.randomBytes(2).toString("hex").toUpperCase();
-    const timePart = Date.now().toString(36).slice(-2).toUpperCase();
-    return `ASP-${year}-${randomPart}${timePart}`;
+    const randomPart = crypto.randomBytes(5).toString("hex").toUpperCase();
+    return `ASP-${year}-${randomPart}`;
 };
 
 const sanitizeReportForViewer = (report, authUser = null) => {
@@ -45,6 +44,15 @@ const sanitizeReportForViewer = (report, authUser = null) => {
             safe.user_id = null;
             safe.reporter_kk_verified = false;
             safe.reporter_family_relation = null;
+            safe.reporter_contact = null;
+            safe.reporter_email = null;
+            if (Array.isArray(safe.photos)) {
+                safe.photos = safe.photos.map((photo) =>
+                    photo?.phase === "before"
+                        ? { ...photo, uploaded_by: null, uploaded_by_name: "Warga Anonim" }
+                        : photo
+                );
+            }
         }
     }
 
@@ -64,8 +72,8 @@ const getAllReports = async (queryParams, authUser = null) => {
         throw createAppError("Silakan login untuk melihat riwayat laporan Anda.", 401);
     }
 
-    const page = Math.max(1, Number(queryParams.page) || 1);
-    const limit = Math.min(50, Math.max(1, Number(queryParams.limit) || 12));
+    const page = Math.max(1, Math.trunc(Number(queryParams.page)) || 1);
+    const limit = Math.min(50, Math.max(1, Math.trunc(Number(queryParams.limit)) || 12));
     const offset = (page - 1) * limit;
 
     let visibilityFilter = "public";
@@ -91,7 +99,7 @@ const getAllReports = async (queryParams, authUser = null) => {
         offset
     };
 
-    const isPublicCacheable = !manager && !mine;
+    const isPublicCacheable = !authUser && !filters.search;
     const cacheKey = `reports:list:${JSON.stringify(filters)}`;
     if (isPublicCacheable) {
         const cached = cache.get(cacheKey);
@@ -104,7 +112,18 @@ const getAllReports = async (queryParams, authUser = null) => {
         label: "reports.findAll"
     });
 
-    const sanitizedRows = rows.map((row) => sanitizeReportForViewer(row, authUser));
+    let upvotedSet = new Set();
+    if (authUser?.id && rows.length > 0) {
+        upvotedSet = await reportRepository.findUpvotedReportIds(
+            authUser.id,
+            rows.map((row) => row.id)
+        );
+    }
+
+    const sanitizedRows = rows.map((row) => ({
+        ...sanitizeReportForViewer(row, authUser),
+        upvoted_by_me: upvotedSet.has(Number(row.id))
+    }));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const result = {
         data: sanitizedRows,
@@ -146,7 +165,14 @@ const getReportById = async (id, authUser = null) => {
         }
     }
 
-    return sanitizeReportForViewer(report, authUser);
+    const upvotedSet = authUser?.id
+        ? await reportRepository.findUpvotedReportIds(authUser.id, [report.id])
+        : new Set();
+
+    return {
+        ...sanitizeReportForViewer(report, authUser),
+        upvoted_by_me: upvotedSet.has(Number(report.id))
+    };
 };
 
 const trackReportByCode = async (code, authUser = null) => {
@@ -161,10 +187,25 @@ const trackReportByCode = async (code, authUser = null) => {
     if (!report) {
         throw createAppError(`Laporan dengan kode tiket "${cleanCode}" tidak ditemukan.`, 404);
     }
-    return sanitizeReportForViewer(report, authUser);
-};
+    if (report.visibility === "private" && report.user_id) {
+        const manager = isManagerRole(authUser?.role);
+        const isOwner = Boolean(authUser && Number(report.user_id) === Number(authUser.id));
+        if (!manager && !isOwner) {
+            throw createAppError(
+                "Laporan administrasi ini bersifat privat. Silakan login dengan akun pelapor atau Pengurus RT untuk melihat detail dan lampiran.",
+                403
+            );
+        }
+    }
+    const upvotedSet = authUser?.id
+        ? await reportRepository.findUpvotedReportIds(authUser.id, [report.id])
+        : new Set();
 
-const parseBool = (val) => val === true || val === "true" || val === "1" || val === 1;
+    return {
+        ...sanitizeReportForViewer(report, authUser),
+        upvoted_by_me: upvotedSet.has(Number(report.id))
+    };
+};
 
 const createReport = async (payload, authUser = null, photoFiles = []) => {
     if (!authUser) {
@@ -176,7 +217,6 @@ const createReport = async (payload, authUser = null, photoFiles = []) => {
     const cleanDesc = sanitizeText(payload.description);
     const cleanProposedSolution = sanitizeText(payload.proposed_solution || "");
     const cleanLocation = sanitizeText(payload.location) || "Lingkungan RT";
-    const cleanReporterContact = sanitizeText(payload.reporter_contact || payload.contact) || (!manager ? authUser?.phone : "") || "";
     const urgency = ALLOWED_URGENCIES.includes(payload.urgency) ? payload.urgency : "Sedang";
     const categoryId = isPositiveInt(payload.category_id) ? Number(payload.category_id) : null;
 
@@ -185,12 +225,18 @@ const createReport = async (payload, authUser = null, photoFiles = []) => {
         category = await withRetry(() => categoryRepository.findById(categoryId), {
             label: "reports.checkCategory"
         });
+        if (!category) {
+            throw createAppError("Kategori laporan tidak ditemukan.", 400);
+        }
     }
 
     const requestedType = ALLOWED_TYPES.includes(payload.report_type) ? payload.report_type : null;
     const isAdminCategory = Boolean(category?.requires_identity || category?.default_visibility === "private");
     const reportType = requestedType === "administrasi" || isAdminCategory ? "administrasi" : "lingkungan";
     const isAnonymous = parseBool(payload.is_anonymous);
+    const cleanReporterContact = isAnonymous
+        ? ""
+        : (sanitizeText(payload.reporter_contact || payload.contact) || (!manager ? authUser?.phone : "") || "");
 
     if (reportType === "administrasi" && !manager) {
         // Cek status penautan KK langsung ke database agar tetap akurat meski JWT diterbitkan sebelum verifikasi RT
@@ -332,7 +378,7 @@ const createReport = async (payload, authUser = null, photoFiles = []) => {
         if (uploadedBeforePhotos.length > 0) {
             await reportRepository.addPhotos(created.id, uploadedBeforePhotos, {
                 phase: "before",
-                uploadedBy: authUser?.id || null
+                uploadedBy: isAnonymous ? null : (authUser?.id || null)
             });
             created = await reportRepository.findById(created.id);
         }
@@ -368,6 +414,9 @@ const updateReport = async (id, payload, authUser = null) => {
     if (!manager && current.user_id !== authUser?.id) {
         throw createAppError("Anda tidak memiliki akses untuk mengubah laporan milik warga lain.", 403);
     }
+    if (!manager && current.status !== "Menunggu") {
+        throw createAppError("Laporan yang sudah diverifikasi atau diproses tidak dapat diubah lagi.", 400);
+    }
 
     const nextStatus = manager && payload.status !== undefined
         ? sanitizeText(payload.status)
@@ -390,6 +439,14 @@ const updateReport = async (id, payload, authUser = null) => {
     const nextCategoryId = payload.category_id !== undefined
         ? (isPositiveInt(payload.category_id) ? Number(payload.category_id) : null)
         : current.category_id;
+    if (nextCategoryId && nextCategoryId !== current.category_id) {
+        const catCheck = await withRetry(() => categoryRepository.findById(nextCategoryId), {
+            label: "reports.checkUpdateCategory"
+        });
+        if (!catCheck) {
+            throw createAppError("Kategori laporan tidak ditemukan.", 400);
+        }
+    }
 
     const nextAssignedParty = manager && payload.assigned_party !== undefined
         ? sanitizeText(payload.assigned_party)
@@ -479,16 +536,25 @@ const updateReport = async (id, payload, authUser = null) => {
     return sanitizeReportForViewer(updated, authUser);
 };
 
-const upvoteReport = async (id) => {
-    const report = await getReportById(id, null);
+const upvoteReport = async (id, authUser = null) => {
+    if (!authUser?.id) {
+        throw createAppError("Silakan login terlebih dahulu untuk mendukung aspirasi.", 401);
+    }
+    const report = await getReportById(id, authUser);
     if (report.visibility === "private") {
         throw createAppError("Laporan privat tidak dapat didukung secara publik.", 403);
     }
-    const updated = await withRetry(() => reportRepository.incrementUpvotes(Number(id)), {
-        label: "reports.upvote"
-    });
+    const updated = await withRetry(
+        () => reportRepository.toggleUpvote(Number(id), Number(authUser.id)),
+        { label: "reports.upvote" }
+    );
     cache.invalidateByPrefix("reports:");
-    return updated;
+    return {
+        id: updated.id,
+        upvotes: updated.upvotes,
+        upvoted: updated.upvoted,
+        upvoted_by_me: updated.upvoted
+    };
 };
 
 const deleteReport = async (id) => {
@@ -798,5 +864,6 @@ module.exports = {
     addOfficialResponse,
     getResponseAttachmentSignedUrl,
     getReportPhotoSignedUrl,
-    getStats
+    getStats,
+    sanitizeReportForViewer
 };

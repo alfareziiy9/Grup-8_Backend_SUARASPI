@@ -6,6 +6,7 @@ const {
     normalizeDigits,
     isValid16DigitId,
     maskSensitiveId,
+    isValidCalendarDate,
     createAppError
 } = require("../utils/sanitize");
 
@@ -286,7 +287,10 @@ const normalizeBirthDateFlexible = (raw) => {
 
     // YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
-        return { value: str, error: null };
+        if (isValidCalendarDate(str)) {
+            return { value: str, error: null };
+        }
+        return { value: null, error: `Tanggal lahir "${str}" tidak valid secara kalender.` };
     }
     // DD/MM/YYYY or DD-MM-YYYY
     const dmy = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
@@ -294,11 +298,9 @@ const normalizeBirthDateFlexible = (raw) => {
         const d = Number(dmy[1]);
         const m = Number(dmy[2]);
         const y = Number(dmy[3]);
-        if (m >= 1 && m <= 12 && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
-            return {
-                value: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
-                error: null
-            };
+        const candidate = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        if (isValidCalendarDate(candidate)) {
+            return { value: candidate, error: null };
         }
     }
     return { value: null, error: `Format tanggal lahir "${str}" tidak valid (gunakan YYYY-MM-DD atau DD/MM/YYYY).` };
@@ -341,6 +343,7 @@ const parseSpreadsheetBuffer = async (buffer, originalname = "") => {
             throw createAppError("File Excel tidak memiliki worksheet data.", 400);
         }
         sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+            if (matrix.length > MAX_IMPORT_ROWS + 5) return;
             const values = [];
             row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
                 values[colNumber - 1] = extractExcelCellValue(cell.value);
@@ -570,10 +573,6 @@ const analyzeImport = async (buffer, originalname, { updateExisting = false } = 
                 }
                 continue;
             }
-            summary.new_families++;
-        } else {
-            if (updateExisting) summary.updated_families++;
-            else summary.merged_families++;
         }
 
         const plannedMembers = [];
@@ -619,6 +618,14 @@ const analyzeImport = async (buffer, originalname, { updateExisting = false } = 
         }
 
         if (plannedMembers.length > 0) {
+            if (!existingFam) {
+                summary.new_families++;
+            } else if (updateExisting) {
+                summary.updated_families++;
+            } else {
+                summary.merged_families++;
+            }
+
             validGroups.push({
                 ...grp,
                 existingFamilyId: existingFam?.id || null,
@@ -767,21 +774,23 @@ const commitImport = async (buffer, originalname, options = {}, actor = null, re
                     );
                     counters.updated_members++;
                 } else {
+                    const rel = m.relation_to_head || "Anggota";
                     await client.query(
                         `INSERT INTO family_members (
                             family_id, full_name, nik, relation_to_head,
-                            gender, birth_date, occupation, phone
+                            gender, birth_date, occupation, phone, can_manage_family
                          )
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
                         [
                             familyId,
                             m.full_name,
                             m.nik || null,
-                            m.relation_to_head || "Anggota",
+                            rel,
                             m.gender || null,
                             m.birth_date || null,
                             m.occupation || null,
-                            m.phone || null
+                            m.phone || null,
+                            rel === "Kepala Keluarga"
                         ]
                     );
                     counters.new_members++;

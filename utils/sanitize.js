@@ -2,7 +2,7 @@
  * Sanitasi string untuk mencegah XSS / script injection pada input pengguna
  */
 const sanitizeText = (value) => {
-    if (typeof value !== "string") return value;
+    if (typeof value !== "string") return "";
     return value
         .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
         .replace(/[<>]/g, (char) => (char === "<" ? "&lt;" : "&gt;"))
@@ -54,6 +54,16 @@ const isPositiveInt = (val) => {
     return Number.isInteger(num) && num > 0;
 };
 
+const isValidCalendarDate = (ymd) => {
+    if (typeof ymd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (y < 1900 || y > 2100) return false;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
+
+const parseBool = (val) => val === true || val === "true" || val === "1" || val === 1;
+
 const createAppError = (message, statusCode = 400) => {
     const err = new Error(message);
     err.statusCode = statusCode;
@@ -68,5 +78,7 @@ module.exports = {
     isValid16DigitId,
     maskSensitiveId,
     isPositiveInt,
+    isValidCalendarDate,
+    parseBool,
     createAppError
 };

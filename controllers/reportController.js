@@ -80,10 +80,10 @@ const updateReport = async (req, res, next) => {
 
 const upvoteReport = async (req, res, next) => {
     try {
-        const data = await reportService.upvoteReport(req.params.id);
+        const data = await reportService.upvoteReport(req.params.id, req.user);
         res.status(200).json({
             success: true,
-            message: "Dukungan aspirasi tercatat!",
+            message: data.upvoted ? "Dukungan aspirasi tercatat!" : "Dukungan aspirasi dibatalkan.",
             data
         });
     } catch (error) {

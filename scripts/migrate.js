@@ -222,6 +222,15 @@ const runMigration = async () => {
             );
         `);
 
+        await client.query(`
+            CREATE TABLE IF NOT EXISTS report_upvotes (
+                report_id INT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+                user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (report_id, user_id)
+            );
+        `);
+
         // 5. Tambahkan kolom baru secara aman pada tabel lama jika upgrade dari skema sebelumnya
         await client.query(`ALTER TABLE users ALTER COLUMN email DROP NOT NULL;`);
         await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255) NOT NULL DEFAULT '';`);
@@ -429,7 +438,7 @@ const runMigration = async () => {
             `INSERT INTO users (name, email, password_hash, pin_hash, phone, dusun, role)
              VALUES ($1, $2, $3, $4, $5, $6, 'ketua_rt')
              ON CONFLICT (email) DO UPDATE
-                SET password_hash = EXCLUDED.password_hash,
+                SET password_hash = COALESCE(NULLIF(users.password_hash, ''), EXCLUDED.password_hash),
                     pin_hash = COALESCE(users.pin_hash, EXCLUDED.pin_hash),
                     name = EXCLUDED.name,
                     role = 'ketua_rt'
@@ -668,6 +677,7 @@ const runMigration = async () => {
         await client.query(`CREATE INDEX IF NOT EXISTS idx_family_change_requests_user_id ON family_change_requests(user_id);`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_activities_event_date ON activities(event_date DESC);`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, is_read, created_at DESC);`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_report_upvotes_user_id ON report_upvotes(user_id);`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at ON admin_audit_logs(created_at DESC);`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_action ON admin_audit_logs(action);`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_entity ON admin_audit_logs(entity_type, entity_id);`);
